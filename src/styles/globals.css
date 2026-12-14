@@ -1,0 +1,102 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --bg-obsidian: #07080b;
+    --bg-graphite: #0e1016;
+    --ink-ivory: #f4f3ef;
+    --ink-silver: #9a9ca6;
+    --accent-cobalt: #3b82f6;
+    --accent-violet: #8b5cf6;
+    --accent-ember: #f97316;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--bg-obsidian);
+    color: var(--ink-ivory);
+    color-scheme: dark;
+    overflow-x: clip;
+  }
+
+  body {
+    font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+    background-color: var(--bg-obsidian);
+    color: var(--ink-ivory);
+    overflow-x: clip;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: 'Syne', 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
+    letter-spacing: -0.025em;
+  }
+
+  :focus-visible {
+    outline: 2px solid #3b82f6;
+    outline-offset: 3px;
+    border-radius: 4px;
+  }
+}
+
+/* Subtle architectural grid texture */
+.bg-editorial-grid {
+  background-image:
+    linear-gradient(to right, rgba(244, 243, 239, 0.032) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(244, 243, 239, 0.032) 1px, transparent 1px);
+  background-size: 72px 72px;
+}
+
+/* Fine film grain overlay (non-interactive) */
+.bg-noise-overlay {
+  background-image: radial-gradient(rgba(244, 243, 239, 0.06) 0.5px, transparent 0.5px);
+  background-size: 4px 4px;
+}
+
+/* Custom sleek scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #07080b;
+}
+::-webkit-scrollbar-thumb {
+  background: #1e2230;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3b82f6;
+}
+
+/* Hairline editorial card surface */
+.editorial-card {
+  background: linear-gradient(180deg, rgba(19, 22, 32, 0.72) 0%, rgba(12, 14, 20, 0.88) 100%);
+  border: 1px solid rgba(244, 243, 239, 0.08);
+  transition: border-color 0.35s ease, transform 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.35s ease;
+}
+
+.editorial-card:hover {
+  border-color: rgba(244, 243, 239, 0.18);
+  box-shadow: 0 24px 60px -28px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(59, 130, 246, 0.12);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
