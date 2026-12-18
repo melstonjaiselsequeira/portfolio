@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Space_Grotesk, Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
+import { GlobalShaderLayer } from "@/components/canvas/GlobalShaderLayer";
 import "./globals.css";
 
 const spaceGrotesk = Space_Grotesk({
@@ -90,7 +91,9 @@ export default function RootLayout({
       className={`${spaceGrotesk.variable} ${plusJakarta.variable} ${jetbrainsMono.variable} dark scroll-smooth`}
     >
       <body className="min-h-screen bg-[#060204] text-[#FAF7F7] antialiased selection:bg-[#9F1239]/45 selection:text-white">
-        {children}
+        {/* Persistent GPU Fluid-Aurora Shader Background Across Route Transitions */}
+        <GlobalShaderLayer />
+        <div className="relative z-10">{children}</div>
       </body>
     </html>
   );

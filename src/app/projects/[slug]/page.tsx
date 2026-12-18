@@ -7,7 +7,6 @@ import { getProjectBySlug, projects } from "@/data/projects";
 import { ProjectVisualPreview } from "@/components/projects/ProjectVisualPreview";
 import { BackToDoorsButton } from "@/components/projects/BackToDoorsButton";
 import { ProjectRoomEntrance } from "@/components/projects/ProjectRoomEntrance";
-import { GlobalShaderLayer } from "@/components/canvas/GlobalShaderLayer";
 
 export function generateStaticParams() {
   return projects.map((project) => ({ slug: project.slug }));
@@ -41,8 +40,7 @@ export default async function ProjectDetailPage({
   }
 
   return (
-    <main className="relative min-h-screen bg-[#060204] py-14 sm:py-20">
-      <GlobalShaderLayer />
+    <main className="relative min-h-screen py-14 sm:py-20">
       <div className="relative z-10">
         <ProjectRoomEntrance slug={project.slug}>
         <div className="mx-auto max-w-6xl px-6 sm:px-8 lg:px-10">

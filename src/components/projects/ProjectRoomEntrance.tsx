@@ -66,7 +66,7 @@ export function ProjectRoomEntrance({
 
       exitTimerRef.current = window.setTimeout(() => {
         router.push("/", { scroll: false });
-      }, 250);
+      }, 110);
     },
     [isExiting, prefersReducedMotion, router, slug]
   );
@@ -80,13 +80,13 @@ export function ProjectRoomEntrance({
           initial={{ opacity: 0, scale: 0.96, y: 14 }}
           animate={
             isExiting
-              ? { opacity: 0, scale: 0.96, y: 10 }
+              ? { opacity: 0, scale: 0.97, y: 8 }
               : { opacity: 1, scale: 1, y: 0 }
           }
           transition={
             isExiting
-              ? { duration: 0.24, ease: [0.4, 0, 1, 1] }
-              : { duration: 0.45, ease: [0.22, 1, 0.36, 1] }
+              ? { duration: 0.18, ease: [0.4, 0, 1, 1] }
+              : { duration: 0.42, ease: [0.22, 1, 0.36, 1] }
           }
           style={{ willChange: "transform, opacity" }}
         >

@@ -91,8 +91,10 @@ export function ProjectsSection() {
   const prefersReducedMotion = useReducedMotion();
 
   const stageRef = useRef<HTMLDivElement>(null);
+  const sectionRef = useRef<HTMLElement>(null);
   const doorRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const navTimerRef = useRef<number | null>(null);
+  const recoveryTimerRef = useRef<number | null>(null);
   const exitHandledRef = useRef(false);
   const animControlsRef = useRef<Array<{ stop: () => void }>>([]);
 
@@ -112,6 +114,18 @@ export function ProjectsSection() {
     animControlsRef.current = [];
   };
 
+  const resetStageToIdle = () => {
+    stopActiveAnimations();
+    stageX.set(0);
+    stageY.set(0);
+    stageScale.set(1);
+    stageOpacity.set(1);
+    veilOpacity.set(0);
+    setCameraMode("idle");
+    setActiveDoorSlug(null);
+    exitHandledRef.current = false;
+  };
+
   const setNavbarTransitionHidden = (hidden: boolean) => {
     window.dispatchEvent(
       new CustomEvent("portfolio:door-transition", {
@@ -120,37 +134,53 @@ export function ProjectsSection() {
     );
   };
 
-  // Compute unscaled door origin inside stageEl AND viewport-centering translation (dx, dy) + fill scale
+  // Prefetch all 8 static project case-study routes on idle so entering any door is instant
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      projects.forEach((p) => router.prefetch(`/projects/${p.slug}`));
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [router]);
+
+  // Compute unscaled door origin inside stageEl AND centering translation (dx, dy) + recognizable zoom scale
   const computeCameraTargetForDoor = (slug: string) => {
     const stageEl = stageRef.current;
     const doorEl = doorRefs.current[slug];
     if (!stageEl || !doorEl) {
-      return { origin: "50% 50%", dx: 0, dy: 0, targetScale: 4.0 };
+      return { origin: "50% 50%", dx: 0, dy: 0, targetScale: 2.6 };
     }
 
     const stageRect = stageEl.getBoundingClientRect();
     const doorRect = doorEl.getBoundingClientRect();
+    const sectionRect = sectionRef.current?.getBoundingClientRect();
 
-    // Unscaled local origin inside stageEl (offset slightly right of left-hinged leaf into open gap)
+    // Unscaled local origin inside stageEl (center of the doorway opening)
     const scaleX =
       stageEl.offsetWidth > 0 ? stageRect.width / stageEl.offsetWidth : 1;
     const scaleY =
       stageEl.offsetHeight > 0 ? stageRect.height / stageEl.offsetHeight : 1;
     const originX =
-      (doorRect.left - stageRect.left) / scaleX + doorEl.offsetWidth * 0.54;
+      (doorRect.left - stageRect.left) / scaleX + doorEl.offsetWidth * 0.52;
     const originY =
       (doorRect.top - stageRect.top) / scaleY + doorEl.offsetHeight * 0.48;
 
-    // Screen-space center of the open doorway cavity -> translate directly to viewport center
-    const doorScreenX = doorRect.left + doorRect.width * 0.54;
-    const doorScreenY = doorRect.top + doorRect.height * 0.48;
-    const dx = Math.round(window.innerWidth / 2 - doorScreenX);
-    const dy = Math.round(window.innerHeight / 2 - doorScreenY);
+    // Target center: center of the #projects section (which matches viewport center when aligned)
+    const targetCenterX = sectionRect
+      ? sectionRect.left + sectionRect.width / 2
+      : window.innerWidth / 2;
+    const targetCenterY = sectionRect
+      ? sectionRect.top + sectionRect.height / 2
+      : window.innerHeight / 2;
 
-    // Scale enough for the open arched doorway to engulf the viewport height cleanly
+    const doorScreenX = doorRect.left + doorRect.width * 0.52;
+    const doorScreenY = doorRect.top + doorRect.height * 0.48;
+    const dx = Math.round(targetCenterX - doorScreenX);
+    const dy = Math.round(targetCenterY - doorScreenY);
+
+    // Zoom close enough to feel like stepping into the doorway while keeping the arch & 3D door leaf clearly visible
     const targetScale = Math.min(
-      4.2,
-      Math.max(3.4, (window.innerHeight / Math.max(doorEl.offsetHeight, 180)) * 1.35)
+      2.85,
+      Math.max(2.35, (window.innerHeight / Math.max(doorEl.offsetHeight, 180)) * 0.85)
     );
 
     return {
@@ -170,7 +200,7 @@ export function ProjectsSection() {
     if (cameraMode === "exiting") {
       const t = window.setTimeout(() => {
         setNavbarTransitionHidden(false);
-      }, 480);
+      }, 320);
       return () => window.clearTimeout(t);
     }
     setNavbarTransitionHidden(false);
@@ -205,13 +235,12 @@ export function ProjectsSection() {
         setOrigin(target.origin);
         setActiveDoorSlug(pendingExitSlug);
         setNavbarTransitionHidden(true);
-        // Jump synchronously BEFORE first paint to centered inside-doorway POV
-        // Keep stage clearly visible (0.55) with only a light veil (0.35) so the pull-out is unmistakable
+        // Jump synchronously BEFORE first paint to centered open-doorway POV
         stageX.jump(target.dx);
         stageY.jump(target.dy);
         stageScale.jump(target.targetScale);
-        stageOpacity.jump(0.55);
-        veilOpacity.jump(0.35);
+        stageOpacity.jump(0.75);
+        veilOpacity.jump(0.25);
         setCameraMode("exit-start");
       }
 
@@ -224,41 +253,34 @@ export function ProjectsSection() {
     }
   }, [stageOpacity, stageScale, stageX, stageY, veilOpacity]);
 
-  // Phase 2 of exit: hold 1 painted frame inside the open doorway, then smoothly pull back & close
+  // Phase 2 of exit: start pull-out on the very next painted frame
   useEffect(() => {
     if (cameraMode !== "exit-start") return;
 
-    let raf2 = 0;
-    const raf1 = window.requestAnimationFrame(() => {
-      raf2 = window.requestAnimationFrame(() => {
-        setCameraMode("exiting");
-        stopActiveAnimations();
-        // Balanced ease-in-out curve so the pull-out is visibly smooth across the full 1.1s
-        const pullEase: [number, number, number, number] = [0.32, 0.08, 0.24, 1];
-        animControlsRef.current = [
-          animate(stageX, 0, { duration: 1.1, ease: pullEase }),
-          animate(stageY, 0, { duration: 1.1, ease: pullEase }),
-          animate(stageScale, 1, { duration: 1.1, ease: pullEase }),
-          animate(stageOpacity, 1, { duration: 0.22, ease: "easeOut" }),
-          animate(veilOpacity, 0, { duration: 0.2, ease: "easeOut" }),
-        ];
-      });
+    const raf = window.requestAnimationFrame(() => {
+      setCameraMode("exiting");
+      stopActiveAnimations();
+      const pullEase: [number, number, number, number] = [0.25, 0.1, 0.25, 1];
+      animControlsRef.current = [
+        animate(stageX, 0, { duration: 0.82, ease: pullEase }),
+        animate(stageY, 0, { duration: 0.82, ease: pullEase }),
+        animate(stageScale, 1, { duration: 0.82, ease: pullEase }),
+        animate(stageOpacity, 1, { duration: 0.2, ease: "easeOut" }),
+        animate(veilOpacity, 0, { duration: 0.2, ease: "easeOut" }),
+      ];
     });
 
     return () => {
-      window.cancelAnimationFrame(raf1);
-      if (raf2) window.cancelAnimationFrame(raf2);
+      window.cancelAnimationFrame(raf);
     };
   }, [cameraMode, stageOpacity, stageScale, stageX, stageY, veilOpacity]);
 
-  // Finish exit state cleanly after the 1.1s pull-out + door close completes
+  // Finish exit state cleanly right as pull-out + door close finish
   useEffect(() => {
     if (cameraMode !== "exiting") return;
     const tFinish = window.setTimeout(() => {
-      setCameraMode("idle");
-      setActiveDoorSlug(null);
-      exitHandledRef.current = false;
-    }, 1150);
+      resetStageToIdle();
+    }, 880);
     return () => {
       window.clearTimeout(tFinish);
     };
@@ -267,6 +289,7 @@ export function ProjectsSection() {
   useEffect(() => {
     return () => {
       if (navTimerRef.current) window.clearTimeout(navTimerRef.current);
+      if (recoveryTimerRef.current) window.clearTimeout(recoveryTimerRef.current);
       stopActiveAnimations();
     };
   }, []);
@@ -291,37 +314,44 @@ export function ProjectsSection() {
     setNavbarTransitionHidden(true);
 
     stopActiveAnimations();
-    const enterEase: [number, number, number, number] = [0.36, 0, 0.2, 1];
+    const enterEase: [number, number, number, number] = [0.32, 0, 0.2, 1];
 
-    // Smooth centered camera glide directly through the open doorway
+    // Smooth centered glide into the open doorway
     animControlsRef.current = [
-      animate(stageX, target.dx, { duration: 0.9, ease: enterEase }),
-      animate(stageY, target.dy, { duration: 0.9, ease: enterEase }),
+      animate(stageX, target.dx, { duration: 0.68, ease: enterEase }),
+      animate(stageY, target.dy, { duration: 0.68, ease: enterEase }),
       animate(stageScale, target.targetScale, {
-        duration: 0.9,
+        duration: 0.68,
         ease: enterEase,
       }),
       animate(stageOpacity, 0, {
-        duration: 0.36,
-        delay: 0.48,
+        duration: 0.26,
+        delay: 0.36,
         ease: "easeIn",
       }),
-      animate(veilOpacity, 0.95, {
-        duration: 0.38,
-        delay: 0.44,
+      animate(veilOpacity, 0.85, {
+        duration: 0.26,
+        delay: 0.36,
         ease: "easeIn",
       }),
     ];
 
+    // Overlap navigation with final fade so the project room appears with no black pause
     navTimerRef.current = window.setTimeout(() => {
       router.push(`/projects/${slug}`);
-    }, 820);
+    }, 520);
+
+    // Safety watchdog: never allow the stage to stay permanently stuck if navigation is cancelled
+    recoveryTimerRef.current = window.setTimeout(() => {
+      resetStageToIdle();
+    }, 8000);
   };
 
   return (
     <section
       id="projects"
-      className="relative flex min-h-[100dvh] flex-col justify-center overflow-hidden border-t border-white/[0.08] bg-[#080205]/45 pt-[76px] pb-5 backdrop-blur-[1px]"
+      ref={sectionRef}
+      className="relative flex min-h-[100dvh] flex-col justify-center overflow-hidden border-t border-white/[0.08] bg-[#080205]/45 pt-[76px] pb-5"
     >
       {/* Seamless dark portal veil bridging the doorway threshold <-> project room */}
       <motion.div
@@ -445,25 +475,25 @@ export function ProjectsSection() {
                             (cameraMode === "entering" ||
                               cameraMode === "exit-start") &&
                             isActive
-                              ? { rotateY: -88 }
+                              ? { rotateY: -74 }
                               : cameraMode === "exiting" && isActive
                               ? { rotateY: 0 }
                               : isHovered
-                              ? { rotateY: -66 }
+                              ? { rotateY: -64 }
                               : { rotateY: 0 }
                           }
                           transition={
                             cameraMode === "exit-start" && isActive
                               ? { duration: 0 }
                               : cameraMode === "entering" && isActive
-                              ? { duration: 0.42, ease: [0.22, 1, 0.36, 1] }
+                              ? { duration: 0.36, ease: [0.22, 1, 0.36, 1] }
                               : cameraMode === "exiting" && isActive
                               ? {
-                                  duration: 0.85,
-                                  delay: 0.22,
+                                  duration: 0.76,
+                                  delay: 0.06,
                                   ease: [0.25, 0.1, 0.25, 1],
                                 }
-                              : { duration: 0.55, ease: [0.22, 1, 0.36, 1] }
+                              : { duration: 0.45, ease: [0.22, 1, 0.36, 1] }
                           }
                           style={{
                             transformOrigin: "left center",

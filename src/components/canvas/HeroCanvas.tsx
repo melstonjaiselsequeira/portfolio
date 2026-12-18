@@ -125,32 +125,56 @@ function BurgundyWaveField() {
 }
 
 export function HeroCanvas() {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [isVisible, setIsVisible] = useState(false);
   const [tier, setTier] = useState<RendererTier>("checking");
 
+  // Only initialize & run the Three.js WebGL wave field while #home is near/in viewport
+  // so returning straight to #projects never stalls the main thread compiling an off-screen WebGL context.
   useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) {
+          setIsVisible(entry.isIntersecting);
+        }
+      },
+      { rootMargin: "200px 0px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!isVisible) return;
     const updateTier = () => setTier(detectGraphicsTier());
     updateTier();
     window.addEventListener("resize", updateTier);
     return () => window.removeEventListener("resize", updateTier);
-  }, []);
+  }, [isVisible]);
 
-  if (tier === "checking" || tier === "fallback") {
-    return null;
-  }
+  const shouldRenderCanvas =
+    isVisible && tier !== "checking" && tier !== "fallback";
 
   return (
     <div
+      ref={containerRef}
       aria-hidden="true"
       className="pointer-events-none absolute inset-0 overflow-hidden"
     >
-      <Canvas
-        camera={{ position: [0, 1.2, 5.8], fov: 48 }}
-        dpr={[1, 1.5]}
-        gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
-        className="h-full w-full opacity-85"
-      >
-        <BurgundyWaveField />
-      </Canvas>
+      {shouldRenderCanvas && (
+        <Canvas
+          camera={{ position: [0, 1.2, 5.8], fov: 48 }}
+          dpr={[1, 1.5]}
+          gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
+          className="h-full w-full opacity-85"
+        >
+          <BurgundyWaveField />
+        </Canvas>
+      )}
     </div>
   );
 }
