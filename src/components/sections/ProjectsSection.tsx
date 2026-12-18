@@ -149,8 +149,8 @@ export function ProjectsSection() {
 
     // Scale enough for the open arched doorway to engulf the viewport height cleanly
     const targetScale = Math.min(
-      4.6,
-      Math.max(3.6, (window.innerHeight / Math.max(doorEl.offsetHeight, 180)) * 1.45)
+      4.2,
+      Math.max(3.4, (window.innerHeight / Math.max(doorEl.offsetHeight, 180)) * 1.35)
     );
 
     return {
@@ -160,6 +160,21 @@ export function ProjectsSection() {
       targetScale,
     };
   };
+
+  // Sync navbar visibility declaratively with cameraMode (React StrictMode safe)
+  useEffect(() => {
+    if (cameraMode === "entering" || cameraMode === "exit-start") {
+      setNavbarTransitionHidden(true);
+      return;
+    }
+    if (cameraMode === "exiting") {
+      const t = window.setTimeout(() => {
+        setNavbarTransitionHidden(false);
+      }, 480);
+      return () => window.clearTimeout(t);
+    }
+    setNavbarTransitionHidden(false);
+  }, [cameraMode]);
 
   // Handle instant snap to #projects and exact reverse camera pull-out from the returned door
   useLayoutEffect(() => {
@@ -191,11 +206,12 @@ export function ProjectsSection() {
         setActiveDoorSlug(pendingExitSlug);
         setNavbarTransitionHidden(true);
         // Jump synchronously BEFORE first paint to centered inside-doorway POV
+        // Keep stage clearly visible (0.55) with only a light veil (0.35) so the pull-out is unmistakable
         stageX.jump(target.dx);
         stageY.jump(target.dy);
         stageScale.jump(target.targetScale);
-        stageOpacity.jump(0.08);
-        veilOpacity.jump(0.88);
+        stageOpacity.jump(0.55);
+        veilOpacity.jump(0.35);
         setCameraMode("exit-start");
       }
 
@@ -217,13 +233,14 @@ export function ProjectsSection() {
       raf2 = window.requestAnimationFrame(() => {
         setCameraMode("exiting");
         stopActiveAnimations();
-        const pullEase: [number, number, number, number] = [0.22, 1, 0.36, 1];
+        // Balanced ease-in-out curve so the pull-out is visibly smooth across the full 1.1s
+        const pullEase: [number, number, number, number] = [0.32, 0.08, 0.24, 1];
         animControlsRef.current = [
-          animate(stageX, 0, { duration: 0.95, ease: pullEase }),
-          animate(stageY, 0, { duration: 0.95, ease: pullEase }),
-          animate(stageScale, 1, { duration: 0.95, ease: pullEase }),
-          animate(stageOpacity, 1, { duration: 0.48, ease: "easeOut" }),
-          animate(veilOpacity, 0, { duration: 0.44, ease: "easeOut" }),
+          animate(stageX, 0, { duration: 1.1, ease: pullEase }),
+          animate(stageY, 0, { duration: 1.1, ease: pullEase }),
+          animate(stageScale, 1, { duration: 1.1, ease: pullEase }),
+          animate(stageOpacity, 1, { duration: 0.22, ease: "easeOut" }),
+          animate(veilOpacity, 0, { duration: 0.2, ease: "easeOut" }),
         ];
       });
     });
@@ -234,20 +251,15 @@ export function ProjectsSection() {
     };
   }, [cameraMode, stageOpacity, stageScale, stageX, stageY, veilOpacity]);
 
-  // Reveal navbar mid-pullout and finish exit state cleanly after the 0.95s pull-out + door close completes
+  // Finish exit state cleanly after the 1.1s pull-out + door close completes
   useEffect(() => {
     if (cameraMode !== "exiting") return;
-    const tNav = window.setTimeout(() => {
-      setNavbarTransitionHidden(false);
-    }, 320);
     const tFinish = window.setTimeout(() => {
       setCameraMode("idle");
       setActiveDoorSlug(null);
       exitHandledRef.current = false;
-      setNavbarTransitionHidden(false);
-    }, 1000);
+    }, 1150);
     return () => {
-      window.clearTimeout(tNav);
       window.clearTimeout(tFinish);
     };
   }, [cameraMode]);
@@ -256,7 +268,6 @@ export function ProjectsSection() {
     return () => {
       if (navTimerRef.current) window.clearTimeout(navTimerRef.current);
       stopActiveAnimations();
-      setNavbarTransitionHidden(false);
     };
   }, []);
 
@@ -447,7 +458,11 @@ export function ProjectsSection() {
                               : cameraMode === "entering" && isActive
                               ? { duration: 0.42, ease: [0.22, 1, 0.36, 1] }
                               : cameraMode === "exiting" && isActive
-                              ? { duration: 0.95, ease: [0.22, 1, 0.36, 1] }
+                              ? {
+                                  duration: 0.85,
+                                  delay: 0.22,
+                                  ease: [0.25, 0.1, 0.25, 1],
+                                }
                               : { duration: 0.55, ease: [0.22, 1, 0.36, 1] }
                           }
                           style={{
