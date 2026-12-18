@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import emailjs from "@emailjs/browser";
 import { motion } from "framer-motion";
 import {
@@ -41,6 +41,11 @@ const QUICK_TOPICS = [
   "Project Collaboration",
 ];
 
+const SUBMIT_COOLDOWN_MS = 20_000;
+
+const sanitizeHeaderValue = (value: string) =>
+  value.replace(/[\r\n]+/g, " ").trim();
+
 export function ContactSection() {
   const [form, setForm] = useState<FormState>({
     name: "",
@@ -48,6 +53,8 @@ export function ContactSection() {
     subject: "",
     message: "",
   });
+  const [honeypot, setHoneypot] = useState("");
+  const lastSentAtRef = useRef(0);
   const [errors, setErrors] = useState<FormErrors>({});
   const [sending, setSending] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -75,10 +82,24 @@ export function ContactSection() {
     e.preventDefault();
     if (sending) return;
 
+    // Silent anti-spam honeypot trap: bots filling hidden fields are ignored without hitting EmailJS
+    if (honeypot.trim().length > 0) {
+      setSubmitted("emailjs");
+      return;
+    }
+
     const validationErrors = validate(form);
     setErrors(validationErrors);
     setSubmitError(null);
     if (Object.keys(validationErrors).length > 0) return;
+
+    const now = Date.now();
+    if (lastSentAtRef.current > 0 && now - lastSentAtRef.current < SUBMIT_COOLDOWN_MS) {
+      setSubmitError(
+        "Please wait a few seconds before sending another message."
+      );
+      return;
+    }
 
     const serviceId = process.env.NEXT_PUBLIC_EMAILJS_SERVICE_ID?.trim();
     const templateId = process.env.NEXT_PUBLIC_EMAILJS_TEMPLATE_ID?.trim();
@@ -90,8 +111,11 @@ export function ContactSection() {
       !templateId?.startsWith("your_") &&
       !publicKey?.startsWith("your_");
 
+    const cleanName = sanitizeHeaderValue(form.name);
+    const cleanEmail = sanitizeHeaderValue(form.email);
     const resolvedSubject =
-      form.subject.trim() || `Portfolio Inquiry from ${form.name.trim()}`;
+      sanitizeHeaderValue(form.subject) || `Portfolio Inquiry from ${cleanName}`;
+    const cleanMessage = form.message.trim();
 
     if (isConfigured && serviceId && templateId && publicKey) {
       setSending(true);
@@ -100,18 +124,19 @@ export function ContactSection() {
           serviceId,
           templateId,
           {
-            from_name: form.name.trim(),
-            name: form.name.trim(),
-            from_email: form.email.trim(),
-            email: form.email.trim(),
-            reply_to: form.email.trim(),
+            from_name: cleanName,
+            name: cleanName,
+            from_email: cleanEmail,
+            email: cleanEmail,
+            reply_to: cleanEmail,
             subject: resolvedSubject,
             title: resolvedSubject,
-            message: form.message.trim(),
+            message: cleanMessage,
             to_email: profile.contact.email,
           },
           { publicKey }
         );
+        lastSentAtRef.current = Date.now();
         setSubmitted("emailjs");
       } catch {
         setSubmitError(
@@ -127,7 +152,7 @@ export function ContactSection() {
     setSubmitted("mailto");
     const subjectLine = encodeURIComponent(resolvedSubject);
     const bodyText = encodeURIComponent(
-      `Name: ${form.name.trim()}\nEmail: ${form.email.trim()}\n\n${form.message.trim()}`
+      `Name: ${cleanName}\nEmail: ${cleanEmail}\n\n${cleanMessage}`
     );
     window.location.href = `mailto:${profile.contact.email}?subject=${subjectLine}&body=${bodyText}`;
   };
@@ -307,6 +332,19 @@ export function ContactSection() {
                 </div>
               ) : (
                 <form onSubmit={handleSubmit} noValidate className="space-y-3.5">
+                  {/* Hidden anti-spam honeypot field */}
+                  <div className="sr-only" aria-hidden="true">
+                    <label htmlFor="contact-website">Website</label>
+                    <input
+                      id="contact-website"
+                      name="website"
+                      type="text"
+                      tabIndex={-1}
+                      autoComplete="off"
+                      value={honeypot}
+                      onChange={(e) => setHoneypot(e.target.value)}
+                    />
+                  </div>
                   <div>
                     <p className="font-mono-tech text-[10px] uppercase tracking-[0.18em] text-stone-400">
                       Quick Topic

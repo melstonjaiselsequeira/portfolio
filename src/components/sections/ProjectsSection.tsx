@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowUpRight } from "lucide-react";
@@ -105,7 +111,7 @@ export function ProjectsSection() {
   const [activeDoorSlug, setActiveDoorSlug] = useState<string | null>(null);
   const [cameraMode, setCameraMode] = useState<CameraMode>("idle");
 
-  const cancelActiveAnimations = () => {
+  const cancelActiveAnimations = useCallback(() => {
     activeWaapiRef.current.forEach((anim) => {
       try {
         anim.cancel();
@@ -114,9 +120,9 @@ export function ProjectsSection() {
       }
     });
     activeWaapiRef.current = [];
-  };
+  }, []);
 
-  const clearInlineTransitionStyles = () => {
+  const clearInlineTransitionStyles = useCallback(() => {
     const stageEl = stageRef.current;
     const veilEl = veilRef.current;
     if (stageEl) {
@@ -124,24 +130,24 @@ export function ProjectsSection() {
       stageEl.style.opacity = "";
     }
     if (veilEl) {
-      veilEl.style.opacity = "0";
+      veilEl.style.opacity = "";
     }
     Object.values(leafRefs.current).forEach((leaf) => {
       if (leaf) {
         leaf.style.transition = "";
       }
     });
-  };
+  }, []);
 
-  const setNavbarTransitionHidden = (hidden: boolean) => {
+  const setNavbarTransitionHidden = useCallback((hidden: boolean) => {
     window.dispatchEvent(
       new CustomEvent("portfolio:door-transition", {
         detail: { hidden },
       })
     );
-  };
+  }, []);
 
-  const resetStageToIdle = () => {
+  const resetStageToIdle = useCallback(() => {
     cancelActiveAnimations();
     clearInlineTransitionStyles();
     exitTargetRef.current = null;
@@ -149,7 +155,11 @@ export function ProjectsSection() {
     setCameraMode("idle");
     setActiveDoorSlug(null);
     setNavbarTransitionHidden(false);
-  };
+  }, [
+    cancelActiveAnimations,
+    clearInlineTransitionStyles,
+    setNavbarTransitionHidden,
+  ]);
 
   // Prefetch all 8 static project case-study routes on idle so entering any door is instant
   useEffect(() => {
@@ -263,7 +273,7 @@ export function ProjectsSection() {
 
       return () => window.cancelAnimationFrame(raf);
     }
-  }, []);
+  }, [setNavbarTransitionHidden]);
 
   // Phase 2 of exit: pure GPU compositor-thread WAAPI pull-out (zero React re-renders or JS per-frame ticks)
   useEffect(() => {
@@ -364,7 +374,12 @@ export function ProjectsSection() {
       if (navRevealTimer) window.clearTimeout(navRevealTimer);
       if (fallbackFinishTimer) window.clearTimeout(fallbackFinishTimer);
     };
-  }, [cameraMode]);
+  }, [
+    cameraMode,
+    cancelActiveAnimations,
+    resetStageToIdle,
+    setNavbarTransitionHidden,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -373,7 +388,7 @@ export function ProjectsSection() {
       cancelActiveAnimations();
       setNavbarTransitionHidden(false);
     };
-  }, []);
+  }, [cancelActiveAnimations, setNavbarTransitionHidden]);
 
   const handleOpenDoor = (slug: string) => {
     if (cameraMode !== "idle") return;

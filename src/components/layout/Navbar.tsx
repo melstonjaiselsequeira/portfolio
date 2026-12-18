@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useLayoutEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import { Download, Menu, X } from "lucide-react";
@@ -17,31 +17,34 @@ const navItems = [
   { label: "Contact", href: "#contact", id: "contact" },
 ];
 
+function getInitialNavbarReturnState() {
+  if (typeof window === "undefined") {
+    return { returning: false, hideForExit: false };
+  }
+  // Only reads in-memory SPA return state (always false on SSR & hard loads -> zero hydration mismatch)
+  const pending = getPendingDoorExit();
+  const hasDoorExit = Boolean(pending.slug);
+  const returning = pending.returnToProjects || hasDoorExit;
+  const reducedMotion = window.matchMedia(
+    "(prefers-reduced-motion: reduce)"
+  ).matches;
+  return {
+    returning,
+    hideForExit: hasDoorExit && !reducedMotion,
+  };
+}
+
 export function Navbar() {
-  const [scrolled, setScrolled] = useState(false);
-  const [activeId, setActiveId] = useState("home");
+  const [scrolled, setScrolled] = useState(
+    () => getInitialNavbarReturnState().returning
+  );
+  const [activeId, setActiveId] = useState(() =>
+    getInitialNavbarReturnState().returning ? "projects" : "home"
+  );
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [doorTransitionHidden, setDoorTransitionHidden] = useState(false);
-
-  // Synchronously initialize Projects active pill + hidden transition state before first paint when returning from a project room
-  useLayoutEffect(() => {
-    const pending = getPendingDoorExit();
-    const returning =
-      pending.returnToProjects || window.location.hash === "#projects";
-    const hasDoorExit = Boolean(pending.slug);
-
-    if (returning || hasDoorExit) {
-      setActiveId("projects");
-      setScrolled(true);
-    }
-
-    const reducedMotion = window.matchMedia(
-      "(prefers-reduced-motion: reduce)"
-    ).matches;
-    if (hasDoorExit && !reducedMotion) {
-      setDoorTransitionHidden(true);
-    }
-  }, []);
+  const [doorTransitionHidden, setDoorTransitionHidden] = useState(
+    () => getInitialNavbarReturnState().hideForExit
+  );
 
   useEffect(() => {
     const onDoorTransition = (event: Event) => {
