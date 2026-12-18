@@ -86,6 +86,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
+      data-scroll-behavior="smooth"
       className={`${spaceGrotesk.variable} ${plusJakarta.variable} ${jetbrainsMono.variable} dark scroll-smooth`}
     >
       <body className="min-h-screen bg-[#060204] text-[#FAF7F7] antialiased selection:bg-[#9F1239]/45 selection:text-white">

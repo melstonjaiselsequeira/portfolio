@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import { Download, Menu, X } from "lucide-react";
 import { profile } from "@/data/profile";
+import { getPendingDoorExit } from "@/lib/projectDoorTransition";
 import { cn } from "@/lib/utils";
 
 const navItems = [
@@ -20,6 +21,37 @@ export function Navbar() {
   const [scrolled, setScrolled] = useState(false);
   const [activeId, setActiveId] = useState("home");
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [doorTransitionHidden, setDoorTransitionHidden] = useState(false);
+
+  // Synchronously initialize Projects active pill + hidden transition state before first paint when returning from a project room
+  useLayoutEffect(() => {
+    const pending = getPendingDoorExit();
+    const returning =
+      pending.returnToProjects || window.location.hash === "#projects";
+    const hasDoorExit = Boolean(pending.slug);
+
+    if (returning || hasDoorExit) {
+      setActiveId("projects");
+      setScrolled(true);
+    }
+
+    const reducedMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)"
+    ).matches;
+    if (hasDoorExit && !reducedMotion) {
+      setDoorTransitionHidden(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onDoorTransition = (event: Event) => {
+      const detail = (event as CustomEvent<{ hidden?: boolean }>).detail;
+      setDoorTransitionHidden(Boolean(detail?.hidden));
+    };
+    window.addEventListener("portfolio:door-transition", onDoorTransition);
+    return () =>
+      window.removeEventListener("portfolio:door-transition", onDoorTransition);
+  }, []);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24);
@@ -53,7 +85,10 @@ export function Navbar() {
     <header
       className={cn(
         "fixed top-0 left-0 right-0 z-40 transition-all duration-300",
-        scrolled ? "py-2.5" : "py-3.5"
+        scrolled ? "py-2.5" : "py-3.5",
+        doorTransitionHidden
+          ? "pointer-events-none -translate-y-2 opacity-0"
+          : "translate-y-0 opacity-100"
       )}
     >
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">

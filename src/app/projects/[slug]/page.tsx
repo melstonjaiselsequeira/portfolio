@@ -44,7 +44,7 @@ export default async function ProjectDetailPage({
     <main className="relative min-h-screen bg-[#060204] py-14 sm:py-20">
       <GlobalShaderLayer />
       <div className="relative z-10">
-        <ProjectRoomEntrance>
+        <ProjectRoomEntrance slug={project.slug}>
         <div className="mx-auto max-w-6xl px-6 sm:px-8 lg:px-10">
           {/* Top Back to the Doors POV Trigger */}
           <div className="flex flex-wrap items-center justify-between gap-4">
