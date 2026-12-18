@@ -1,32 +1,20 @@
-import React from 'react';
-import { motion, useScroll, useSpring } from 'framer-motion';
-import { useReducedMotion } from '../../hooks/useReducedMotion';
-import { cn } from '../../utils/cn';
+"use client";
 
-interface ScrollProgressProps {
-  className?: string;
-}
+import { motion, useScroll, useSpring } from "framer-motion";
 
-/**
- * Motion Primitives-inspired spring-smoothed page scroll progress indicator.
- */
-export const ScrollProgress: React.FC<ScrollProgressProps> = ({ className }) => {
-  const prefersReducedMotion = useReducedMotion();
+export function ScrollProgress() {
   const { scrollYProgress } = useScroll();
-  const smoothProgress = useSpring(scrollYProgress, {
-    stiffness: 220,
-    damping: 32,
+  const scaleX = useSpring(scrollYProgress, {
+    stiffness: 140,
+    damping: 26,
     restDelta: 0.001,
   });
 
   return (
     <motion.div
       aria-hidden="true"
-      style={{ scaleX: prefersReducedMotion ? scrollYProgress : smoothProgress }}
-      className={cn(
-        'pointer-events-none fixed inset-x-0 top-0 z-[60] h-[2px] origin-left bg-gradient-to-r from-cobalt via-ivory/90 to-ember',
-        className
-      )}
+      style={{ scaleX }}
+      className="fixed top-0 left-0 right-0 z-50 h-[2px] origin-left bg-gradient-to-r from-[#881337] via-[#E11D48] to-[#F3D5A5]"
     />
   );
-};
+}
