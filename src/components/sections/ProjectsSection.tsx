@@ -2,13 +2,7 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-  AnimatePresence,
-  animate,
-  motion,
-  useMotionValue,
-  useReducedMotion,
-} from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowUpRight } from "lucide-react";
 import { projects } from "@/data/projects";
 import {
@@ -84,46 +78,59 @@ const ARCHITECTURAL_DOORS: ArchitecturalDoorTheme[] = [
   },
 ];
 
-type CameraMode = "idle" | "entering" | "exit-start" | "exiting";
+type CameraMode = "idle" | "entering" | "exiting";
 
 export function ProjectsSection() {
   const router = useRouter();
   const prefersReducedMotion = useReducedMotion();
 
   const stageRef = useRef<HTMLDivElement>(null);
+  const veilRef = useRef<HTMLDivElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
   const doorRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const leafRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const navTimerRef = useRef<number | null>(null);
   const recoveryTimerRef = useRef<number | null>(null);
   const exitHandledRef = useRef(false);
-  const animControlsRef = useRef<Array<{ stop: () => void }>>([]);
-
-  const stageScale = useMotionValue(1);
-  const stageX = useMotionValue(0);
-  const stageY = useMotionValue(0);
-  const stageOpacity = useMotionValue(1);
-  const veilOpacity = useMotionValue(0);
+  const exitTargetRef = useRef<{
+    slug: string;
+    origin: string;
+    dx: number;
+    dy: number;
+    targetScale: number;
+  } | null>(null);
+  const activeWaapiRef = useRef<Animation[]>([]);
 
   const [hoveredSlug, setHoveredSlug] = useState<string | null>(null);
   const [activeDoorSlug, setActiveDoorSlug] = useState<string | null>(null);
   const [cameraMode, setCameraMode] = useState<CameraMode>("idle");
-  const [origin, setOrigin] = useState<string>("50% 50%");
 
-  const stopActiveAnimations = () => {
-    animControlsRef.current.forEach((c) => c.stop());
-    animControlsRef.current = [];
+  const cancelActiveAnimations = () => {
+    activeWaapiRef.current.forEach((anim) => {
+      try {
+        anim.cancel();
+      } catch {
+        // ignore already-finished animations
+      }
+    });
+    activeWaapiRef.current = [];
   };
 
-  const resetStageToIdle = () => {
-    stopActiveAnimations();
-    stageX.set(0);
-    stageY.set(0);
-    stageScale.set(1);
-    stageOpacity.set(1);
-    veilOpacity.set(0);
-    setCameraMode("idle");
-    setActiveDoorSlug(null);
-    exitHandledRef.current = false;
+  const clearInlineTransitionStyles = () => {
+    const stageEl = stageRef.current;
+    const veilEl = veilRef.current;
+    if (stageEl) {
+      stageEl.style.transform = "";
+      stageEl.style.opacity = "";
+    }
+    if (veilEl) {
+      veilEl.style.opacity = "0";
+    }
+    Object.values(leafRefs.current).forEach((leaf) => {
+      if (leaf) {
+        leaf.style.transition = "";
+      }
+    });
   };
 
   const setNavbarTransitionHidden = (hidden: boolean) => {
@@ -132,6 +139,16 @@ export function ProjectsSection() {
         detail: { hidden },
       })
     );
+  };
+
+  const resetStageToIdle = () => {
+    cancelActiveAnimations();
+    clearInlineTransitionStyles();
+    exitTargetRef.current = null;
+    exitHandledRef.current = false;
+    setCameraMode("idle");
+    setActiveDoorSlug(null);
+    setNavbarTransitionHidden(false);
   };
 
   // Prefetch all 8 static project case-study routes on idle so entering any door is instant
@@ -164,7 +181,7 @@ export function ProjectsSection() {
     const originY =
       (doorRect.top - stageRect.top) / scaleY + doorEl.offsetHeight * 0.48;
 
-    // Target center: center of the #projects section (which matches viewport center when aligned)
+    // Target center: center of the #projects section (matches viewport center when aligned)
     const targetCenterX = sectionRect
       ? sectionRect.left + sectionRect.width / 2
       : window.innerWidth / 2;
@@ -177,7 +194,7 @@ export function ProjectsSection() {
     const dx = Math.round(targetCenterX - doorScreenX);
     const dy = Math.round(targetCenterY - doorScreenY);
 
-    // Zoom close enough to feel like stepping into the doorway while keeping the arch & 3D door leaf clearly visible
+    // Zoom close enough to step through the doorway while keeping arch & 3D door leaf clearly recognizable
     const targetScale = Math.min(
       2.85,
       Math.max(2.35, (window.innerHeight / Math.max(doorEl.offsetHeight, 180)) * 0.85)
@@ -191,22 +208,7 @@ export function ProjectsSection() {
     };
   };
 
-  // Sync navbar visibility declaratively with cameraMode (React StrictMode safe)
-  useEffect(() => {
-    if (cameraMode === "entering" || cameraMode === "exit-start") {
-      setNavbarTransitionHidden(true);
-      return;
-    }
-    if (cameraMode === "exiting") {
-      const t = window.setTimeout(() => {
-        setNavbarTransitionHidden(false);
-      }, 320);
-      return () => window.clearTimeout(t);
-    }
-    setNavbarTransitionHidden(false);
-  }, [cameraMode]);
-
-  // Handle instant snap to #projects and exact reverse camera pull-out from the returned door
+  // Phase 1 of exit (synchronous before first paint): snap to #projects and position camera inside doorway
   useLayoutEffect(() => {
     const pending = getPendingDoorExit();
     const shouldSnap = pending.returnToProjects;
@@ -229,19 +231,29 @@ export function ProjectsSection() {
       if (pendingExitSlug && !reducedMotion && !exitHandledRef.current) {
         exitHandledRef.current = true;
         const target = computeCameraTargetForDoor(pendingExitSlug);
-        if (stageRef.current) {
-          stageRef.current.style.transformOrigin = target.origin;
+        exitTargetRef.current = { slug: pendingExitSlug, ...target };
+
+        const stageEl = stageRef.current;
+        const veilEl = veilRef.current;
+        const leafEl = leafRefs.current[pendingExitSlug];
+
+        // Paint Frame 0 already zoomed & centered inside the open doorway
+        if (stageEl) {
+          stageEl.style.transformOrigin = target.origin;
+          stageEl.style.transform = `translate3d(${target.dx}px, ${target.dy}px, 0) scale(${target.targetScale})`;
+          stageEl.style.opacity = "0.75";
         }
-        setOrigin(target.origin);
+        if (veilEl) {
+          veilEl.style.opacity = "0.22";
+        }
+        if (leafEl) {
+          leafEl.style.transition = "none";
+          leafEl.style.transform = "rotateY(-74deg)";
+        }
+
         setActiveDoorSlug(pendingExitSlug);
+        setCameraMode("exiting");
         setNavbarTransitionHidden(true);
-        // Jump synchronously BEFORE first paint to centered open-doorway POV
-        stageX.jump(target.dx);
-        stageY.jump(target.dy);
-        stageScale.jump(target.targetScale);
-        stageOpacity.jump(0.75);
-        veilOpacity.jump(0.25);
-        setCameraMode("exit-start");
       }
 
       const raf = window.requestAnimationFrame(() => {
@@ -251,38 +263,106 @@ export function ProjectsSection() {
 
       return () => window.cancelAnimationFrame(raf);
     }
-  }, [stageOpacity, stageScale, stageX, stageY, veilOpacity]);
+  }, []);
 
-  // Phase 2 of exit: start pull-out on the very next painted frame
+  // Phase 2 of exit: pure GPU compositor-thread WAAPI pull-out (zero React re-renders or JS per-frame ticks)
   useEffect(() => {
-    if (cameraMode !== "exit-start") return;
+    if (cameraMode !== "exiting") return;
+    const target = exitTargetRef.current;
+    if (!target) {
+      resetStageToIdle();
+      return;
+    }
+
+    let navRevealTimer: number | null = null;
+    let fallbackFinishTimer: number | null = null;
 
     const raf = window.requestAnimationFrame(() => {
-      setCameraMode("exiting");
-      stopActiveAnimations();
-      const pullEase: [number, number, number, number] = [0.25, 0.1, 0.25, 1];
-      animControlsRef.current = [
-        animate(stageX, 0, { duration: 0.82, ease: pullEase }),
-        animate(stageY, 0, { duration: 0.82, ease: pullEase }),
-        animate(stageScale, 1, { duration: 0.82, ease: pullEase }),
-        animate(stageOpacity, 1, { duration: 0.2, ease: "easeOut" }),
-        animate(veilOpacity, 0, { duration: 0.2, ease: "easeOut" }),
-      ];
+      const stageEl = stageRef.current;
+      const veilEl = veilRef.current;
+      const leafEl = leafRefs.current[target.slug];
+
+      if (!stageEl) {
+        resetStageToIdle();
+        return;
+      }
+
+      cancelActiveAnimations();
+
+      const fromTransform = `translate3d(${target.dx}px, ${target.dy}px, 0) scale(${target.targetScale})`;
+      const toTransform = "translate3d(0px, 0px, 0) scale(1)";
+
+      const stageMoveAnim = stageEl.animate(
+        [{ transform: fromTransform }, { transform: toTransform }],
+        {
+          duration: 740,
+          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          fill: "both",
+        }
+      );
+
+      const stageFadeAnim = stageEl.animate(
+        [{ opacity: 0.75 }, { opacity: 1 }],
+        {
+          duration: 180,
+          easing: "ease-out",
+          fill: "both",
+        }
+      );
+
+      // Clear static inline styles now that WAAPI owns both transform & opacity on the compositor
+      stageEl.style.transform = "";
+      stageEl.style.opacity = "";
+
+      const animations: Animation[] = [stageMoveAnim, stageFadeAnim];
+
+      if (veilEl) {
+        const veilAnim = veilEl.animate(
+          [{ opacity: 0.22 }, { opacity: 0 }],
+          {
+            duration: 180,
+            easing: "ease-out",
+            fill: "both",
+          }
+        );
+        veilEl.style.opacity = "0";
+        animations.push(veilAnim);
+      }
+
+      if (leafEl) {
+        leafEl.style.transition = "";
+        leafEl.style.transform = "";
+        const leafAnim = leafEl.animate(
+          [{ transform: "rotateY(-74deg)" }, { transform: "rotateY(0deg)" }],
+          {
+            duration: 680,
+            delay: 40,
+            easing: "cubic-bezier(0.25, 0.1, 0.25, 1)",
+            fill: "both",
+          }
+        );
+        animations.push(leafAnim);
+      }
+
+      activeWaapiRef.current = animations;
+
+      navRevealTimer = window.setTimeout(() => {
+        setNavbarTransitionHidden(false);
+      }, 320);
+
+      const finish = () => {
+        if (fallbackFinishTimer) window.clearTimeout(fallbackFinishTimer);
+        resetStageToIdle();
+      };
+
+      stageMoveAnim.onfinish = finish;
+      fallbackFinishTimer = window.setTimeout(finish, 900);
     });
 
     return () => {
       window.cancelAnimationFrame(raf);
-    };
-  }, [cameraMode, stageOpacity, stageScale, stageX, stageY, veilOpacity]);
-
-  // Finish exit state cleanly right as pull-out + door close finish
-  useEffect(() => {
-    if (cameraMode !== "exiting") return;
-    const tFinish = window.setTimeout(() => {
-      resetStageToIdle();
-    }, 880);
-    return () => {
-      window.clearTimeout(tFinish);
+      if (navRevealTimer) window.clearTimeout(navRevealTimer);
+      if (fallbackFinishTimer) window.clearTimeout(fallbackFinishTimer);
     };
   }, [cameraMode]);
 
@@ -290,7 +370,8 @@ export function ProjectsSection() {
     return () => {
       if (navTimerRef.current) window.clearTimeout(navTimerRef.current);
       if (recoveryTimerRef.current) window.clearTimeout(recoveryTimerRef.current);
-      stopActiveAnimations();
+      cancelActiveAnimations();
+      setNavbarTransitionHidden(false);
     };
   }, []);
 
@@ -303,43 +384,87 @@ export function ProjectsSection() {
       return;
     }
 
+    const stageEl = stageRef.current;
+    const veilEl = veilRef.current;
+    const leafEl = leafRefs.current[slug];
     const target = computeCameraTargetForDoor(slug);
-    if (stageRef.current) {
-      stageRef.current.style.transformOrigin = target.origin;
-    }
-    setOrigin(target.origin);
+
     setHoveredSlug(null);
     setActiveDoorSlug(slug);
     setCameraMode("entering");
     setNavbarTransitionHidden(true);
 
-    stopActiveAnimations();
-    const enterEase: [number, number, number, number] = [0.32, 0, 0.2, 1];
+    cancelActiveAnimations();
 
-    // Smooth centered glide into the open doorway
-    animControlsRef.current = [
-      animate(stageX, target.dx, { duration: 0.68, ease: enterEase }),
-      animate(stageY, target.dy, { duration: 0.68, ease: enterEase }),
-      animate(stageScale, target.targetScale, {
-        duration: 0.68,
-        ease: enterEase,
-      }),
-      animate(stageOpacity, 0, {
-        duration: 0.26,
-        delay: 0.36,
-        ease: "easeIn",
-      }),
-      animate(veilOpacity, 0.85, {
-        duration: 0.26,
-        delay: 0.36,
-        ease: "easeIn",
-      }),
-    ];
+    if (stageEl) {
+      stageEl.style.transformOrigin = target.origin;
+
+      const stageMoveAnim = stageEl.animate(
+        [
+          { transform: "translate3d(0px, 0px, 0) scale(1)" },
+          {
+            transform: `translate3d(${target.dx}px, ${target.dy}px, 0) scale(${target.targetScale})`,
+          },
+        ],
+        {
+          duration: 620,
+          easing: "cubic-bezier(0.32, 0, 0.2, 1)",
+          fill: "forwards",
+        }
+      );
+
+      const stageFadeAnim = stageEl.animate(
+        [{ opacity: 1 }, { opacity: 0 }],
+        {
+          duration: 240,
+          delay: 340,
+          easing: "ease-in",
+          fill: "forwards",
+        }
+      );
+
+      const animations: Animation[] = [stageMoveAnim, stageFadeAnim];
+
+      if (veilEl) {
+        const veilAnim = veilEl.animate(
+          [{ opacity: 0 }, { opacity: 0.85 }],
+          {
+            duration: 240,
+            delay: 340,
+            easing: "ease-in",
+            fill: "forwards",
+          }
+        );
+        animations.push(veilAnim);
+      }
+
+      if (leafEl) {
+        const currentTransform =
+          window.getComputedStyle(leafEl).transform || "none";
+        const leafAnim = leafEl.animate(
+          [
+            {
+              transform:
+                currentTransform === "none" ? "rotateY(0deg)" : currentTransform,
+            },
+            { transform: "rotateY(-74deg)" },
+          ],
+          {
+            duration: 320,
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+            fill: "forwards",
+          }
+        );
+        animations.push(leafAnim);
+      }
+
+      activeWaapiRef.current = animations;
+    }
 
     // Overlap navigation with final fade so the project room appears with no black pause
     navTimerRef.current = window.setTimeout(() => {
       router.push(`/projects/${slug}`);
-    }, 520);
+    }, 480);
 
     // Safety watchdog: never allow the stage to stay permanently stuck if navigation is cancelled
     recoveryTimerRef.current = window.setTimeout(() => {
@@ -354,21 +479,17 @@ export function ProjectsSection() {
       className="relative flex min-h-[100dvh] flex-col justify-center overflow-hidden border-t border-white/[0.08] bg-[#080205]/45 pt-[76px] pb-5"
     >
       {/* Seamless dark portal veil bridging the doorway threshold <-> project room */}
-      <motion.div
+      <div
+        ref={veilRef}
         aria-hidden="true"
-        style={{ opacity: veilOpacity }}
-        className="pointer-events-none fixed inset-0 z-50 bg-[#060204]"
+        style={{ willChange: "opacity" }}
+        className="pointer-events-none fixed inset-0 z-50 bg-[#060204] opacity-0"
       />
 
-      {/* REAL CAMERA-ZOOM STAGE: Centered GPU-driven glide directly through the chosen doorway */}
-      <motion.div
+      {/* REAL CAMERA-ZOOM STAGE: 100% GPU compositor-thread WAAPI glide directly through the chosen doorway */}
+      <div
         ref={stageRef}
         style={{
-          x: stageX,
-          y: stageY,
-          scale: stageScale,
-          opacity: stageOpacity,
-          transformOrigin: origin,
           willChange: "transform, opacity",
         }}
         className="relative mx-auto w-full max-w-7xl px-6 sm:px-8 lg:px-10"
@@ -390,8 +511,7 @@ export function ProjectsSection() {
               const isDoorOpen = isHovered || isActive;
               const isDimmed =
                 (cameraMode === "idle" && hoveredSlug !== null && !isHovered) ||
-                ((cameraMode === "entering" || cameraMode === "exit-start") &&
-                  !isActive);
+                (cameraMode === "entering" && !isActive);
               const openCardOnLeft = idx % 4 >= 2;
 
               return (
@@ -408,7 +528,7 @@ export function ProjectsSection() {
                     if (cameraMode === "idle") setHoveredSlug(null);
                   }}
                   className={cn(
-                    "relative flex flex-col items-center transition-all duration-500 ease-out",
+                    "relative flex flex-col items-center transition-[opacity,transform] duration-400 ease-out",
                     isDoorOpen ? "z-30" : "z-10",
                     isDimmed && "opacity-[0.1] scale-[0.97]"
                   )}
@@ -425,14 +545,14 @@ export function ProjectsSection() {
                     className="group relative flex w-full flex-col items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                     style={{ borderRadius: "999px 999px 6px 6px" }}
                   >
-                    {/* Subtle Ambient Studio Wall Light Behind Hovered Door */}
+                    {/* Subtle Ambient Studio Wall Light Behind Hovered Door (radial gradient — zero GPU blur-filter cost) */}
                     <div
                       aria-hidden="true"
                       style={{
-                        background: theme.glow,
-                        opacity: isDoorOpen ? 0.5 : 0,
+                        background: `radial-gradient(circle, ${theme.glow} 0%, transparent 68%)`,
+                        opacity: isDoorOpen ? 0.85 : 0,
                       }}
-                      className="pointer-events-none absolute -inset-4 -z-10 rounded-full blur-3xl transition-opacity duration-500"
+                      className="pointer-events-none absolute -inset-10 -z-10 rounded-full transition-opacity duration-400"
                     />
 
                     {/* OUTER SCULPTED ARCHITECTURAL ARCH CASING (Photo-Faithful Beveled Frame) */}
@@ -468,37 +588,27 @@ export function ProjectsSection() {
                           className="pointer-events-none absolute bottom-0 inset-x-0 h-12 bg-gradient-to-t from-sky-300/[0.08] to-transparent"
                         />
 
-                        {/* SCULPTED SATIN DOOR LEAF: Single silky curve synced directly to camera glide */}
-                        <motion.div
-                          initial={false}
-                          animate={
-                            (cameraMode === "entering" ||
-                              cameraMode === "exit-start") &&
-                            isActive
-                              ? { rotateY: -74 }
-                              : cameraMode === "exiting" && isActive
-                              ? { rotateY: 0 }
-                              : isHovered
-                              ? { rotateY: -64 }
-                              : { rotateY: 0 }
-                          }
-                          transition={
-                            cameraMode === "exit-start" && isActive
-                              ? { duration: 0 }
-                              : cameraMode === "entering" && isActive
-                              ? { duration: 0.36, ease: [0.22, 1, 0.36, 1] }
-                              : cameraMode === "exiting" && isActive
-                              ? {
-                                  duration: 0.76,
-                                  delay: 0.06,
-                                  ease: [0.25, 0.1, 0.25, 1],
-                                }
-                              : { duration: 0.45, ease: [0.22, 1, 0.36, 1] }
-                          }
+                        {/* SCULPTED SATIN DOOR LEAF: Pure GPU-composited CSS hover + WAAPI enter/exit */}
+                        <div
+                          ref={(el) => {
+                            leafRefs.current[project.slug] = el;
+                          }}
                           style={{
                             transformOrigin: "left center",
                             borderRadius: "9999px 9999px 0 0",
                             background: theme.surface,
+                            transform:
+                              cameraMode === "idle" && isHovered
+                                ? "rotateY(-64deg)"
+                                : cameraMode === "exiting" && isActive
+                                ? "rotateY(-74deg)"
+                                : "rotateY(0deg)",
+                            transition:
+                              cameraMode === "idle"
+                                ? "transform 420ms cubic-bezier(0.22, 1, 0.36, 1)"
+                                : "none",
+                            willChange: "transform",
+                            backfaceVisibility: "hidden",
                           }}
                           className="relative z-20 flex h-full w-full flex-col items-center justify-between px-3 pt-8 pb-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.28),4px_0_24px_rgba(0,0,0,0.65)]"
                         >
@@ -581,7 +691,7 @@ export function ProjectsSection() {
                           <span className="relative z-10 font-mono-tech text-[9px] tracking-[0.24em] text-white/45">
                             {project.number}
                           </span>
-                        </motion.div>
+                        </div>
                       </div>
                     </div>
 
@@ -594,30 +704,31 @@ export function ProjectsSection() {
                   </button>
 
                   {/* CLEAN HORIZONTAL TEXT-ONLY FLOATING PREVIEW CARD BESIDE THE HOVERED DOOR */}
-                  <AnimatePresence>
-                    {isHovered && (
-                      <motion.div
-                        initial={{
-                          opacity: 0,
-                          x: openCardOnLeft ? 18 : -18,
-                          scale: 0.97,
-                        }}
-                        animate={{ opacity: 1, x: 0, scale: 1 }}
-                        exit={{
-                          opacity: 0,
-                          x: openCardOnLeft ? 10 : -10,
-                          scale: 0.98,
-                        }}
-                        transition={{
-                          duration: 0.28,
-                          ease: [0.22, 1, 0.36, 1],
-                        }}
-                        style={{
-                          [openCardOnLeft ? "right" : "left"]:
-                            "calc(100% + 22px)",
-                        }}
-                        className="pointer-events-none hidden md:block absolute top-1/2 -translate-y-1/2 z-40 w-[390px] overflow-hidden rounded-2xl border border-white/[0.14] bg-[#110509]/94 p-5 shadow-[0_30px_90px_rgba(0,0,0,0.92),inset_0_1px_0_rgba(255,232,238,0.12)] backdrop-blur-2xl"
-                      >
+                  {cameraMode === "idle" && (
+                    <AnimatePresence>
+                      {isHovered && (
+                        <motion.div
+                          initial={{
+                            opacity: 0,
+                            x: openCardOnLeft ? 18 : -18,
+                            scale: 0.97,
+                          }}
+                          animate={{ opacity: 1, x: 0, scale: 1 }}
+                          exit={{
+                            opacity: 0,
+                            x: openCardOnLeft ? 10 : -10,
+                            scale: 0.98,
+                          }}
+                          transition={{
+                            duration: 0.24,
+                            ease: [0.22, 1, 0.36, 1],
+                          }}
+                          style={{
+                            [openCardOnLeft ? "right" : "left"]:
+                              "calc(100% + 22px)",
+                          }}
+                          className="pointer-events-none hidden md:block absolute top-1/2 -translate-y-1/2 z-40 w-[390px] overflow-hidden rounded-2xl border border-white/[0.14] bg-[#110509]/96 p-5 shadow-[0_24px_70px_rgba(0,0,0,0.88),inset_0_1px_0_rgba(255,232,238,0.12)]"
+                        >
                         <div className="flex items-center justify-between gap-3">
                           <span className="rounded-full border border-[#BE123C]/40 bg-[#881337]/28 px-2.5 py-0.5 font-mono-tech text-[9px] uppercase tracking-[0.16em] text-[#FDA4AF]">
                             {project.categoryLabel}
@@ -662,12 +773,13 @@ export function ProjectsSection() {
                       </motion.div>
                     )}
                   </AnimatePresence>
+                  )}
                 </div>
               );
             })}
           </div>
         </div>
-      </motion.div>
+      </div>
     </section>
   );
 }

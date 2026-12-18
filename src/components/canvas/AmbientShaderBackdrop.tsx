@@ -248,6 +248,19 @@ export function AmbientShaderBackdrop() {
   const [tier] = useState<ShaderTier>(() =>
     typeof window === "undefined" ? "checking" : detectShaderSupport()
   );
+  const [paused, setPaused] = useState(false);
+
+  // Pause background WebGL shader ticks during the ~0.7s door zoom transition
+  // so 100% of GPU bandwidth goes to buttery 60/120fps compositor door animation.
+  useEffect(() => {
+    const onDoorTransition = (event: Event) => {
+      const detail = (event as CustomEvent<{ hidden?: boolean }>).detail;
+      setPaused(Boolean(detail?.hidden));
+    };
+    window.addEventListener("portfolio:door-transition", onDoorTransition);
+    return () =>
+      window.removeEventListener("portfolio:door-transition", onDoorTransition);
+  }, []);
 
   return (
     <div
@@ -256,7 +269,8 @@ export function AmbientShaderBackdrop() {
     >
       {tier === "gpu" ? (
         <Canvas
-          dpr={[1, 1.35]}
+          frameloop={paused ? "never" : "always"}
+          dpr={[0.75, 1]}
           gl={{
             antialias: false,
             alpha: false,
